@@ -1,0 +1,695 @@
+;;;; SPDX-FileCopyrightText: Atlas Engineer LLC
+;;;; SPDX-License-Identifier: BSD-3-Clause
+
+(in-package :cl-libghostty)
+
+(cffi:defcstruct color
+  (r :uint8)
+  (g :uint8)
+  (b :uint8))
+
+(cffi:defcstruct ghostty-string
+  (:ptr :pointer)
+  (:len size-t))
+
+(cffi:defcstruct ghostty-buffer
+  (ptr :pointer)
+  (cap size-t)
+  (len size-t))
+
+(cffi:defcstruct style
+  (fg-tag :uint8)
+  (fg-r :uint8)
+  (fg-g :uint8)
+  (fg-b :uint8)
+  (bg-tag :uint8)
+  (bg-r :uint8)
+  (bg-g :uint8)
+  (bg-b :uint8)
+  (underline-tag :uint8)
+  (underline-r :uint8)
+  (underline-g :uint8)
+  (underline-b :uint8)
+  (flags :uint16)
+  (reserved :uint16))
+
+(defconstant +mod-shift+ 1)
+(defconstant +mod-ctrl+ 2)
+(defconstant +mod-alt+ 4)
+(defconstant +mod-super+ 8)
+(defconstant +mod-caps-lock+ 16)
+(defconstant +mod-num-lock+ 32)
+
+(defconstant +style-bold+ 1)
+(defconstant +style-italic+ 2)
+(defconstant +style-faint+ 4)
+(defconstant +style-blink+ 8)
+(defconstant +style-inverse+ 16)
+(defconstant +style-invisible+ 32)
+(defconstant +style-strikethrough+ 64)
+(defconstant +style-overline+ 128)
+(defconstant +style-underline-shift+ 8)
+(defconstant +style-underline-mask+ #x700)
+
+(cffi:defcenum key
+  (:unidentified 0)
+  (:backquote 1)
+  (:backslash 2)
+  (:bracket-left 3)
+  (:bracket-right 4)
+  (:comma 5)
+  (:digit-0 6)
+  (:digit-1 7)
+  (:digit-2 8)
+  (:digit-3 9)
+  (:digit-4 10)
+  (:digit-5 11)
+  (:digit-6 12)
+  (:digit-7 13)
+  (:digit-8 14)
+  (:digit-9 15)
+  (:equal 16)
+  (:a 20)
+  (:b 21)
+  (:c 22)
+  (:d 23)
+  (:e 24)
+  (:f 25)
+  (:g 26)
+  (:h 27)
+  (:i 28)
+  (:j 29)
+  (:k 30)
+  (:l 31)
+  (:m 32)
+  (:n 33)
+  (:o 34)
+  (:p 35)
+  (:q 36)
+  (:r 37)
+  (:s 38)
+  (:t 39)
+  (:u 40)
+  (:v 41)
+  (:w 42)
+  (:x 43)
+  (:y 44)
+  (:z 45)
+  (:minus 46)
+  (:period 47)
+  (:quote 48)
+  (:semicolon 49)
+  (:slash 50)
+  (:backspace 53)
+  (:enter 58)
+  (:space 63)
+  (:tab 64)
+  (:delete 68)
+  (:end 69)
+  (:home 71)
+  (:insert 72)
+  (:page-down 73)
+  (:page-up 74)
+  (:arrow-down 75)
+  (:arrow-left 76)
+  (:arrow-right 77)
+  (:arrow-up 78)
+  (:numpad-0 80)
+  (:numpad-1 81)
+  (:numpad-2 82)
+  (:numpad-3 83)
+  (:numpad-4 84)
+  (:numpad-5 85)
+  (:numpad-6 86)
+  (:numpad-7 87)
+  (:numpad-8 88)
+  (:numpad-9 89)
+  (:numpad-add 90)
+  (:numpad-decimal 95)
+  (:numpad-divide 96)
+  (:numpad-enter 97)
+  (:numpad-multiply 104)
+  (:numpad-subtract 107)
+  (:escape 120)
+  (:f1 121)
+  (:f2 122)
+  (:f3 123)
+  (:f4 124)
+  (:f5 125)
+  (:f6 126)
+  (:f7 127)
+  (:f8 128)
+  (:f9 129)
+  (:f10 130)
+  (:f11 131)
+  (:f12 132))
+
+(cffi:defcenum key-action
+  (:release 0)
+  (:press 1)
+  (:repeat 2))
+
+(cffi:defcenum terminal-option
+  (:userdata 1)
+  (:write-pty 2)
+  (:title-changed 6))
+
+(cffi:defcenum render-state-data
+  (:columns 1)
+  (:rows 2)
+  (:dirty 3)
+  (:row-iterator 4)
+  (:background 5)
+  (:foreground 6)
+  (:cursor-visible 11)
+  (:cursor-in-viewport 14)
+  (:cursor-x 15)
+  (:cursor-y 16))
+
+(cffi:defcenum render-state-dirty
+  (:false 0)
+  (:partial 1)
+  (:full 2))
+
+(cffi:defcenum row-data
+  (:dirty 1)
+  (:cells 3)
+  (:viewport-y 6))
+
+(cffi:defcenum cell-data
+  (:style 2)
+  (:background 5)
+  (:foreground 6)
+  (:styled 8)
+  (:text 9))
+
+(defconstant +terminal-data-title+ 12)
+
+(cffi:defcfun ("ghostty_terminal_new" %terminal-new) result
+  (allocator :pointer)
+  (terminal :pointer)
+  (columns :uint16)
+  (rows :uint16))
+
+(cffi:defcfun ("ghostty_terminal_free" terminal-free) :void
+  (terminal :pointer))
+
+(cffi:defcfun ("ghostty_terminal_resize" %terminal-resize) result
+  (terminal :pointer)
+  (columns :uint16)
+  (rows :uint16)
+  (cell-width :uint32)
+  (cell-height :uint32))
+
+(cffi:defcfun ("ghostty_terminal_vt_write" %terminal-write) :void
+  (terminal :pointer)
+  (data :pointer)
+  (length size-t))
+
+(cffi:defcfun ("ghostty_terminal_set" %terminal-set) result
+  (terminal :pointer)
+  (option terminal-option)
+  (value :pointer))
+
+(cffi:defcfun ("ghostty_terminal_get" %terminal-get) result
+  (terminal :pointer)
+  (data :int)
+  (out :pointer))
+
+(defun terminal-new (columns rows)
+  "Return a new terminal, COLUMNS wide and ROWS tall."
+  (cffi:with-foreign-object (terminal :pointer)
+    (check (%terminal-new (cffi:null-pointer) terminal columns rows))
+    (cffi:mem-ref terminal :pointer)))
+
+(defun terminal-resize (terminal columns rows &key (cell-width 0) (cell-height 0))
+  "Resize TERMINAL to COLUMNS by ROWS.
+CELL-WIDTH and CELL-HEIGHT are the size of one cell in pixels. Zero leaves
+pixel-dependent reports unset."
+  (check (%terminal-resize terminal columns rows cell-width cell-height))
+  (values columns rows))
+
+(defun terminal-write (terminal octets)
+  "Feed OCTETS, a vector of (unsigned-byte 8), to TERMINAL."
+  (cffi:with-pointer-to-vector-data (data octets)
+    (%terminal-write terminal data (length octets)))
+  octets)
+
+(defun terminal-set-pointer (terminal option pointer)
+  (check (%terminal-set terminal option (or pointer (cffi:null-pointer))))
+  pointer)
+
+(defun terminal-set-userdata (terminal pointer)
+  "Pass POINTER through to every terminal callback."
+  (terminal-set-pointer terminal :userdata pointer))
+
+(defun terminal-set-write-pty (terminal callback)
+  "Install CALLBACK as the function that receives bytes for the pty.
+CALLBACK is a foreign function pointer called as
+void callback(terminal, userdata, data, length). DATA is valid only for that
+call. Pass NIL to drop replies such as a device-status report."
+  (terminal-set-pointer terminal :write-pty callback))
+
+(defun terminal-set-title-callback (terminal callback)
+  "Install CALLBACK, called as void callback(terminal, userdata), when the title changes.
+Pass NIL to ignore title changes. `terminal-title' reads the new title."
+  (terminal-set-pointer terminal :title-changed callback))
+
+(defun copied-string (string)
+  (let ((pointer (cffi:foreign-slot-value string '(:struct ghostty-string) :ptr))
+        (length (cffi:foreign-slot-value string '(:struct ghostty-string) :len)))
+    (if (or (zerop length) (cffi:null-pointer-p pointer))
+        ""
+        (cffi:foreign-string-to-lisp pointer :count length :encoding :utf-8))))
+
+(defun terminal-title (terminal)
+  "Return the title the program set, or an empty string when it set none.
+The result is a copy. The library's pointer lasts only until the next call
+that changes TERMINAL."
+  (cffi:with-foreign-object (title '(:struct ghostty-string))
+    (check (%terminal-get terminal +terminal-data-title+ title))
+    (copied-string title)))
+
+(cffi:defcfun ("ghostty_render_state_new" %render-state-new) result
+  (allocator :pointer)
+  (state :pointer))
+
+(cffi:defcfun ("ghostty_render_state_free" render-state-free) :void
+  (state :pointer))
+
+(cffi:defcfun ("ghostty_render_state_update" %render-state-update) result
+  (state :pointer)
+  (terminal :pointer))
+
+(cffi:defcfun ("ghostty_render_state_clean" %render-state-clean) result
+  (state :pointer))
+
+(cffi:defcfun ("ghostty_render_state_get" %render-state-get) result
+  (state :pointer)
+  (data render-state-data)
+  (out :pointer))
+
+(defun render-state-new ()
+  "Return a render state.
+Update it from a terminal before reading rows."
+  (cffi:with-foreign-object (state :pointer)
+    (check (%render-state-new (cffi:null-pointer) state))
+    (cffi:mem-ref state :pointer)))
+
+(defun render-state-update (state terminal)
+  "Copy the screen of TERMINAL into STATE.
+Return the `render-state-dirty' value: `:false', `:partial', or `:full'."
+  (check (%render-state-update state terminal))
+  (render-dirty state))
+
+(defun render-state-clean (state)
+  "Mark every row in STATE clean.
+Call this after the frame has been drawn."
+  (check (%render-state-clean state))
+  nil)
+
+(defun render-value (state data out)
+  (check (%render-state-get state data out)))
+
+(defun render-dirty (state)
+  "Return `:false', `:partial', or `:full' for the last update of STATE."
+  (cffi:with-foreign-object (dirty 'render-state-dirty)
+    (render-value state :dirty dirty)
+    (cffi:mem-ref dirty 'render-state-dirty)))
+
+(defun render-uint16 (state data)
+  (cffi:with-foreign-object (value :uint16)
+    (let ((result (render-value state data value)))
+      (if (eq result :no-value)
+          nil
+          (cffi:mem-ref value :uint16)))))
+
+(defun render-columns (state)
+  "Return the width of STATE in cells."
+  (render-uint16 state :columns))
+
+(defun render-rows (state)
+  "Return the height of STATE in cells."
+  (render-uint16 state :rows))
+
+(defun color-list (color)
+  (list (cffi:foreign-slot-value color '(:struct color) 'r)
+        (cffi:foreign-slot-value color '(:struct color) 'g)
+        (cffi:foreign-slot-value color '(:struct color) 'b)))
+
+(defun render-color (state data)
+  (cffi:with-foreign-object (color '(:struct color))
+    (let ((result (render-value state data color)))
+      (if (eq result :no-value)
+          nil
+          (color-list color)))))
+
+(defun render-background (state)
+  "Return the default background of STATE as a list of red, green, and blue."
+  (render-color state :background))
+
+(defun render-foreground (state)
+  "Return the default foreground of STATE as a list of red, green, and blue."
+  (render-color state :foreground))
+
+(defun render-bool (state data)
+  (cffi:with-foreign-object (value :bool)
+    (render-value state data value)
+    (cffi:mem-ref value :bool)))
+
+(defun render-cursor (state)
+  "Return the cursor column, row, and whether it is visible.
+The column and row are NIL when the cursor is outside the viewport."
+  (values (render-uint16 state :cursor-x)
+          (render-uint16 state :cursor-y)
+          (render-bool state :cursor-visible)))
+
+(cffi:defcfun ("ghostty_render_state_row_iterator_new" %row-iterator-new) result
+  (allocator :pointer)
+  (iterator :pointer))
+
+(cffi:defcfun ("ghostty_render_state_row_iterator_free" row-iterator-free) :void
+  (iterator :pointer))
+
+(cffi:defcfun ("ghostty_render_state_row_iterator_next" row-next) :bool
+  (iterator :pointer))
+
+(cffi:defcfun ("ghostty_render_state_row_iterator_next_dirty" %row-next-dirty) :bool
+  (iterator :pointer)
+  (y :pointer))
+
+(cffi:defcfun ("ghostty_render_state_row_get" %row-get) result
+  (iterator :pointer)
+  (data row-data)
+  (out :pointer))
+
+(defun row-iterator-new ()
+  "Return a row iterator.
+`row-iterator-load' points it at a render state."
+  (cffi:with-foreign-object (iterator :pointer)
+    (check (%row-iterator-new (cffi:null-pointer) iterator))
+    (cffi:mem-ref iterator :pointer)))
+
+(defun row-iterator-load (state iterator)
+  "Point ITERATOR at the rows captured by the last update of STATE.
+The iterator is invalid after the next update of STATE."
+  (cffi:with-foreign-object (slot :pointer)
+    (setf (cffi:mem-ref slot :pointer) iterator)
+    (render-value state :row-iterator slot))
+  iterator)
+
+(defun row-next-dirty (iterator)
+  "Move ITERATOR to the next dirty row and return its viewport row.
+Return NIL when no dirty row remains. Row 0 is a row, not the end."
+  (cffi:with-foreign-object (y :uint16)
+    (when (%row-next-dirty iterator y)
+      (cffi:mem-ref y :uint16))))
+
+(defun row-viewport-y (iterator)
+  "Return the viewport row of ITERATOR's current row."
+  (cffi:with-foreign-object (y :int32)
+    (check (%row-get iterator :viewport-y y))
+    (cffi:mem-ref y :int32)))
+
+(cffi:defcfun ("ghostty_render_state_row_cells_new" %row-cells-new) result
+  (allocator :pointer)
+  (cells :pointer))
+
+(cffi:defcfun ("ghostty_render_state_row_cells_free" row-cells-free) :void
+  (cells :pointer))
+
+(cffi:defcfun ("ghostty_render_state_row_cells_next" cell-next) :bool
+  (cells :pointer))
+
+(cffi:defcfun ("ghostty_render_state_row_cells_select" %cell-select) result
+  (cells :pointer)
+  (x :uint16))
+
+(cffi:defcfun ("ghostty_render_state_row_cells_get" %cell-get) result
+  (cells :pointer)
+  (data cell-data)
+  (out :pointer))
+
+(defun row-cells-new ()
+  "Return a cell cursor for one row.
+`row-cells-load' points it at the current row of an iterator."
+  (cffi:with-foreign-object (cells :pointer)
+    (check (%row-cells-new (cffi:null-pointer) cells))
+    (cffi:mem-ref cells :pointer)))
+
+(defun row-cells-load (iterator cells)
+  "Point CELLS at the current row of ITERATOR.
+CELLS is invalid after the next update of the render state."
+  (cffi:with-foreign-object (slot :pointer)
+    (setf (cffi:mem-ref slot :pointer) cells)
+    (check (%row-get iterator :cells slot)))
+  cells)
+
+(defun cell-select (cells column)
+  "Move CELLS to COLUMN, counting from 0."
+  (check (%cell-select cells column))
+  column)
+
+(defun cell-text (cells)
+  "Return the grapheme cluster in the current cell, or an empty string."
+  (cffi:with-foreign-object (buffer '(:struct ghostty-buffer))
+    (setf (cffi:foreign-slot-value buffer '(:struct ghostty-buffer) 'ptr)
+          (cffi:null-pointer)
+          (cffi:foreign-slot-value buffer '(:struct ghostty-buffer) 'cap) 0
+          (cffi:foreign-slot-value buffer '(:struct ghostty-buffer) 'len) 0)
+    (let ((result (%cell-get cells :text buffer)))
+      (case result
+        (:success "")
+        (:out-of-space
+         (let ((length (cffi:foreign-slot-value buffer '(:struct ghostty-buffer) 'len)))
+           (cffi:with-foreign-object (bytes :uint8 length)
+             (setf (cffi:foreign-slot-value buffer '(:struct ghostty-buffer) 'ptr) bytes
+                   (cffi:foreign-slot-value buffer '(:struct ghostty-buffer) 'cap) length)
+             (check (%cell-get cells :text buffer))
+             (cffi:foreign-string-to-lisp
+              bytes
+              :count (cffi:foreign-slot-value buffer '(:struct ghostty-buffer) 'len)
+              :encoding :utf-8))))
+        (t (check result))))))
+
+(defun cell-color (cells data)
+  (cffi:with-foreign-object (color '(:struct color))
+    (let ((result (%cell-get cells data color)))
+      (case result
+        (:success (color-list color))
+        (:no-value nil)
+        (t (check result))))))
+
+(defun cell-foreground (cells)
+  "Return the foreground of the current cell as red, green, and blue.
+Return NIL when the cell uses the terminal default."
+  (cell-color cells :foreground))
+
+(defun cell-background (cells)
+  "Return the background of the current cell as red, green, and blue.
+Return NIL when the cell uses the terminal default."
+  (cell-color cells :background))
+
+(defun cell-styled-p (cells)
+  "Return T when the current cell carries an explicit style."
+  (cffi:with-foreign-object (styled :bool)
+    (check (%cell-get cells :styled styled))
+    (cffi:mem-ref styled :bool)))
+
+(defun cell-style-flags (cells)
+  "Return the style flags of the current cell.
+Test them against the `+style-*' constants. The underline style is the three
+bits at `+style-underline-shift+'."
+  (cffi:with-foreign-object (style '(:struct style))
+    (check (%cell-get cells :style style))
+    (cffi:foreign-slot-value style '(:struct style) 'flags)))
+
+(cffi:defcfun ("ghostty_key_encoder_new" %key-encoder-new) result
+  (allocator :pointer)
+  (encoder :pointer))
+
+(cffi:defcfun ("ghostty_key_encoder_free" key-encoder-free) :void
+  (encoder :pointer))
+
+(cffi:defcfun ("ghostty_key_encoder_set_from_terminal" %key-encoder-set-from-terminal) result
+  (encoder :pointer)
+  (terminal :pointer))
+
+(cffi:defcfun ("ghostty_key_encoder_encode" %encode-key) result
+  (encoder :pointer)
+  (event :pointer)
+  (buffer :pointer)
+  (length size-t)
+  (written :pointer))
+
+(cffi:defcfun ("ghostty_key_event_new" %key-event-new) result
+  (allocator :pointer)
+  (event :pointer))
+
+(cffi:defcfun ("ghostty_key_event_free" %key-event-free) :void
+  (event :pointer))
+
+(cffi:defcfun ("ghostty_key_event_set_action" %key-event-set-action) result
+  (event :pointer)
+  (action key-action))
+
+(cffi:defcfun ("ghostty_key_event_set_key" %key-event-set-key) result
+  (event :pointer)
+  (key key))
+
+(cffi:defcfun ("ghostty_key_event_set_mods" %key-event-set-mods) result
+  (event :pointer)
+  (mods :uint16))
+
+(cffi:defcfun ("ghostty_key_event_set_unshifted_codepoint" %key-event-set-codepoint) result
+  (event :pointer)
+  (codepoint :uint32))
+
+(cffi:defcfun ("ghostty_key_event_set_utf8" %key-event-set-utf8) result
+  (event :pointer)
+  (text-ptr :pointer)
+  (text-len size-t))
+
+(defun key-encoder-new ()
+  "Return a key encoder with the default legacy modes.
+`key-encoder-set-from-terminal' copies the modes of a live terminal."
+  (cffi:with-foreign-object (encoder :pointer)
+    (check (%key-encoder-new (cffi:null-pointer) encoder))
+    (cffi:mem-ref encoder :pointer)))
+
+(defun key-encoder-set-from-terminal (encoder terminal)
+  "Copy TERMINAL's keyboard modes into ENCODER.
+The copy is not live. Call this again after a write, because the program can
+change modes in any write."
+  (check (%key-encoder-set-from-terminal encoder terminal))
+  encoder)
+
+(defvar *event-text* (make-hash-table)
+  "Foreign strings borrowed by key events, keyed by the event address.")
+
+(defun release-event-text (event)
+  (unless (cffi:null-pointer-p event)
+    (let* ((address (cffi:pointer-address event))
+           (text (gethash address *event-text*)))
+      (when text
+        (remhash address *event-text*)
+        (cffi:foreign-free text)))))
+
+(defun key-event-new ()
+  "Return a key event.
+Set its action, key, modifiers, and text, then pass it to `encode-key'."
+  (cffi:with-foreign-object (event :pointer)
+    (check (%key-event-new (cffi:null-pointer) event))
+    (cffi:mem-ref event :pointer)))
+
+(defun key-event-free (event)
+  "Free EVENT and the text last given to `key-event-set-text'."
+  (when event
+    (release-event-text event)
+    (%key-event-free event))
+  nil)
+
+(defun key-event-set-action (event action)
+  "Set ACTION to `:press', `:release', or `:repeat'."
+  (check (%key-event-set-action event action))
+  action)
+
+(defun key-event-set-key (event key)
+  "Set the physical KEY of EVENT."
+  (check (%key-event-set-key event key))
+  key)
+
+(defun key-event-set-mods (event mods)
+  "Set the modifier bitmask of EVENT.
+Combine the `+mod-*' constants."
+  (check (%key-event-set-mods event mods))
+  mods)
+
+(defun key-event-set-codepoint (event codepoint)
+  "Set the unshifted Unicode CODEPOINT of EVENT."
+  (check (%key-event-set-codepoint event codepoint))
+  codepoint)
+
+(defun key-event-set-text (event text)
+  "Set the UTF-8 text of EVENT to TEXT.
+The encoder borrows the bytes until the next call or until `key-event-free'.
+An empty TEXT clears it. Do not pass a control character. For a function key,
+pass an empty string and set the key instead. The 16-byte string struct is
+passed as a pointer and a length, which is its register layout on the System V
+and AAPCS64 ABIs."
+  (release-event-text event)
+  (if (or (null text) (zerop (length text)))
+      (check (%key-event-set-utf8 event (cffi:null-pointer) 0))
+      (let ((pointer (cffi:foreign-string-alloc text :encoding :utf-8)))
+        (setf (gethash (cffi:pointer-address event) *event-text*) pointer)
+        (check (%key-event-set-utf8
+                event
+                pointer
+                (loop for index from 0
+                      until (zerop (cffi:mem-ref pointer :uint8 index))
+                      finally (return index))))))
+  text)
+
+(defun encode-key (encoder event)
+  "Return the bytes EVENT produces under ENCODER.
+An empty vector means the key produces no sequence."
+  (cffi:with-foreign-object (written 'size-t)
+    (setf (cffi:mem-ref written 'size-t) 0)
+    (let ((result (%encode-key encoder event (cffi:null-pointer) 0 written)))
+      (case result
+        (:success (make-array 0 :element-type '(unsigned-byte 8)))
+        (:out-of-space
+         (let* ((size (cffi:mem-ref written 'size-t))
+                (octets (make-array size :element-type '(unsigned-byte 8))))
+           (cffi:with-pointer-to-vector-data (pointer octets)
+             (check (%encode-key encoder event pointer size written))
+             (let ((used (cffi:mem-ref written 'size-t)))
+               (if (= used size)
+                   octets
+                   (subseq octets 0 used))))))
+        (t (check result))))))
+
+(cffi:defcfun ("ghostty_paste_is_safe" %paste-safe-p) :bool
+  (data :pointer)
+  (length size-t))
+
+(cffi:defcfun ("ghostty_paste_encode" %paste-encode) result
+  (data :pointer)
+  (data-length size-t)
+  (bracketed :bool)
+  (buffer :pointer)
+  (buffer-length size-t)
+  (written :pointer))
+
+(defun paste-safe-p (octets)
+  "Return T when OCTETS has no newline, carriage return, or bracketed-paste end.
+This check ignores the terminal's modes. A newline is safe inside a bracketed
+paste, and unsafe outside one."
+  (cffi:with-pointer-to-vector-data (data octets)
+    (%paste-safe-p data (length octets))))
+
+(defun paste-encode (octets &key bracketed)
+  "Return OCTETS encoded for the pty.
+OCTETS is copied. Control bytes other than a newline become spaces. Newlines
+become carriage returns unless BRACKETED is true, in which case the result is
+wrapped in bracketed-paste markers."
+  (let ((data (make-array (length octets) :element-type '(unsigned-byte 8))))
+    (replace data octets)
+    (cffi:with-pointer-to-vector-data (data-pointer data)
+      (cffi:with-foreign-object (written 'size-t)
+        (setf (cffi:mem-ref written 'size-t) 0)
+        (let ((result (%paste-encode data-pointer (length data) bracketed
+                                     (cffi:null-pointer) 0 written)))
+          (case result
+            (:success (make-array 0 :element-type '(unsigned-byte 8)))
+            (:out-of-space
+             (let* ((size (cffi:mem-ref written 'size-t))
+                    (encoded (make-array size :element-type '(unsigned-byte 8))))
+               (cffi:with-pointer-to-vector-data (buffer encoded)
+                 (check (%paste-encode data-pointer (length data) bracketed
+                                       buffer size written))
+                 (let ((used (cffi:mem-ref written 'size-t)))
+                   (if (= used size)
+                       encoded
+                       (subseq encoded 0 used))))))
+            (t (check result))))))))
