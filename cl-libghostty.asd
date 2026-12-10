@@ -7,7 +7,7 @@
   :homepage "https://github.com/atlas-engineer/cl-libghostty"
   :description "CFFI bindings to the libghostty-vt calls a terminal needs."
   :license "BSD 3-Clause"
-  :depends-on (cffi)
+  :depends-on (cffi cffi-libffi)
   :components ((:file "package" :pathname "source/package")
                (:file "library" :pathname "source/library" :depends-on ("package"))
                (:file "bindings" :pathname "source/bindings" :depends-on ("library")))

@@ -60,6 +60,49 @@
       (cl-libghostty:key-event-free event)
       (cl-libghostty:key-encoder-free encoder))))
 
+(defun viewport-line (state row cells iterator)
+  (cl-libghostty:row-iterator-load state iterator)
+  (loop while (cl-libghostty:row-next iterator)
+        when (= row (cl-libghostty:row-viewport-y iterator))
+          do (cl-libghostty:row-cells-load iterator cells)
+             (return
+               (with-output-to-string (stream)
+                 (loop while (cl-libghostty:cell-next cells)
+                       do (write-string (cl-libghostty:cell-text cells) stream))))))
+
+(defun test-scroll ()
+  (let ((terminal (cl-libghostty:terminal-new 8 4))
+        (state (cl-libghostty:render-state-new))
+        (iterator (cl-libghostty:row-iterator-new))
+        (cells (cl-libghostty:row-cells-new)))
+    (unwind-protect
+         (progn
+           (cl-libghostty:set-scrollback terminal :lines 100 :bytes (* 1024 1024))
+           (cl-libghostty:terminal-write
+            terminal
+            (octets (format nil "AAA~C~CBBB~C~CCCC~C~CDDD~C~CEEE~C~CFFF~C~%"
+                            #\return #\linefeed #\return #\linefeed
+                            #\return #\linefeed #\return #\linefeed
+                            #\return #\linefeed #\return)))
+           (cl-libghostty:render-state-update state terminal)
+           (let ((top (viewport-line state 0 cells iterator)))
+             (unless (and top (search "DDD" top))
+               (fail "viewport top before scrolling was ~s." top)))
+           (cl-libghostty:scroll-viewport terminal -2)
+           (cl-libghostty:render-state-update state terminal)
+           (let ((top (viewport-line state 0 cells iterator)))
+             (unless (and top (search "BBB" top))
+               (fail "viewport top after scrolling up was ~s." top)))
+           (cl-libghostty:scroll-to-bottom terminal)
+           (cl-libghostty:render-state-update state terminal)
+           (let ((top (viewport-line state 0 cells iterator)))
+             (unless (and top (search "DDD" top))
+               (fail "viewport top after scrolling to the bottom was ~s." top))))
+      (cl-libghostty:row-cells-free cells)
+      (cl-libghostty:row-iterator-free iterator)
+      (cl-libghostty:render-state-free state)
+      (cl-libghostty:terminal-free terminal))))
+
 (defun test-paste ()
   (let* ((text (octets (format nil "one~%two")))
          (plain (cl-libghostty:paste-encode text))
@@ -84,4 +127,5 @@ The suite returns without running them when the shared library is not installed.
   (test-screen)
   (test-key)
   (test-paste)
+  (test-scroll)
   t)

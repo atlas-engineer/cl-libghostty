@@ -152,7 +152,9 @@
 (cffi:defcenum terminal-option
   (:userdata 1)
   (:write-pty 2)
-  (:title-changed 6))
+  (:title-changed 6)
+  (:scrollback-max-bytes 28)
+  (:scrollback-max-lines 29))
 
 (cffi:defcenum render-state-data
   (:columns 1)
@@ -254,6 +256,56 @@ call. Pass NIL to drop replies such as a device-status report."
   "Install CALLBACK, called as void callback(terminal, userdata), when the title changes.
 Pass NIL to ignore title changes. `terminal-title' reads the new title."
   (terminal-set-pointer terminal :title-changed callback))
+
+;; ghostty_terminal_scroll_viewport takes this by value. The tag is an int,
+;; four padding bytes follow, and the union is 16 bytes so the struct is 24.
+;; DELTA is the union's first word, an intptr_t. REST keeps that union 16 bytes.
+(cffi:defcstruct scroll-viewport
+  (tag :int)
+  (padding :uint32)
+  (delta :int64)
+  (rest :uint64))
+
+(unless (and (= 24 (cffi:foreign-type-size '(:struct scroll-viewport)))
+             (= 8 (cffi:foreign-slot-offset '(:struct scroll-viewport) 'delta))
+             (= 16 (cffi:foreign-slot-offset '(:struct scroll-viewport) 'rest)))
+  (error "GhosttyTerminalScrollViewport must be 24 bytes with its value at byte 8."))
+
+;; A by-value call returns an enum as a pointer, so take the status as an int.
+(cffi:defcfun ("ghostty_terminal_scroll_viewport" %scroll-viewport) :int
+  (terminal :pointer)
+  (behavior (:struct scroll-viewport)))
+
+(defun scroll-viewport-call (terminal tag delta)
+  (check (cffi:foreign-enum-keyword
+          'result
+          (%scroll-viewport terminal (list 'tag tag
+                                           'padding 0
+                                           'delta delta
+                                           'rest 0)))))
+
+(defun scroll-viewport (terminal delta)
+  "Scroll TERMINAL by DELTA rows. Negative moves into the scrollback."
+  (scroll-viewport-call terminal 2 delta))
+
+(defun scroll-to-bottom (terminal)
+  "Show the active area of TERMINAL."
+  (scroll-viewport-call terminal 1 0))
+
+(defun terminal-set-size (terminal option size)
+  (cffi:with-foreign-object (value 'size-t)
+    (setf (cffi:mem-ref value 'size-t) size)
+    (check (%terminal-set terminal option value))))
+
+(defun set-scrollback (terminal &key (lines nil lines-p) (bytes nil bytes-p))
+  "Set TERMINAL's scrollback limits.
+LINES is the maximum number of physical lines retained. BYTES is the maximum
+allocation. Either limit may be omitted. Zero BYTES disables scrollback."
+  (when lines-p
+    (terminal-set-size terminal :scrollback-max-lines lines))
+  (when bytes-p
+    (terminal-set-size terminal :scrollback-max-bytes bytes))
+  terminal)
 
 (defun copied-string (string)
   (let ((pointer (cffi:foreign-slot-value string '(:struct ghostty-string) :ptr))

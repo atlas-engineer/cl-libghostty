@@ -37,6 +37,9 @@
            #:terminal-set-userdata
            #:terminal-set-write-pty
            #:terminal-set-title-callback
+           #:scroll-viewport
+           #:scroll-to-bottom
+           #:set-scrollback
            #:render-state-new
            #:render-state-free
            #:render-state-update
