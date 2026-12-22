@@ -149,6 +149,29 @@
   (:press 1)
   (:repeat 2))
 
+(cffi:defcenum mouse-action
+  (:press 0)
+  (:release 1)
+  (:motion 2))
+
+(cffi:defcenum mouse-button
+  (:left 1)
+  (:right 2)
+  (:middle 3)
+  (:four 4)
+  (:five 5)
+  (:six 6)
+  (:seven 7)
+  (:eight 8)
+  (:nine 9)
+  (:ten 10)
+  (:eleven 11))
+
+(cffi:defcenum mouse-encoder-option
+  (:size 3)
+  (:any-button-pressed 4)
+  (:track-last-cell 5))
+
 (cffi:defcenum terminal-option
   (:userdata 1)
   (:write-pty 2)
@@ -186,6 +209,7 @@
   (:text 9))
 
 (defconstant +terminal-data-title+ 12)
+(defconstant +terminal-data-mode+ 37)
 
 (cffi:defcfun ("ghostty_terminal_new" %terminal-new) result
   (allocator :pointer)
@@ -682,24 +706,183 @@ and AAPCS64 ABIs."
                       finally (return index))))))
   text)
 
-(defun encode-key (encoder event)
-  "Return the bytes EVENT produces under ENCODER.
-An empty vector means the key produces no sequence."
+(defun encode-event (encode encoder event)
   (cffi:with-foreign-object (written 'size-t)
     (setf (cffi:mem-ref written 'size-t) 0)
-    (let ((result (%encode-key encoder event (cffi:null-pointer) 0 written)))
+    (let ((result (funcall encode encoder event (cffi:null-pointer) 0 written)))
       (case result
         (:success (make-array 0 :element-type '(unsigned-byte 8)))
         (:out-of-space
          (let* ((size (cffi:mem-ref written 'size-t))
                 (octets (make-array size :element-type '(unsigned-byte 8))))
            (cffi:with-pointer-to-vector-data (pointer octets)
-             (check (%encode-key encoder event pointer size written))
+             (check (funcall encode encoder event pointer size written))
              (let ((used (cffi:mem-ref written 'size-t)))
                (if (= used size)
                    octets
                    (subseq octets 0 used))))))
         (t (check result))))))
+
+(defun encode-key (encoder event)
+  "Return the bytes EVENT produces under ENCODER.
+An empty vector means the key produces no sequence."
+  (encode-event #'%encode-key encoder event))
+
+(cffi:defcstruct terminal-mode-config
+  (mode :uint16)
+  (enabled :bool))
+
+(defun mouse-tracking-mode (terminal)
+  "Return TERMINAL's active DEC mouse tracking mode, or zero when disabled.
+9 reports presses, 1000 adds releases, 1002 adds drags, and 1003 adds hover."
+  (cffi:with-foreign-object (config '(:struct terminal-mode-config))
+    (cffi:with-foreign-slots ((mode enabled) config (:struct terminal-mode-config))
+      (loop for number in '(1003 1002 1000 9)
+            do (setf mode number)
+               (check (%terminal-get terminal +terminal-data-mode+ config))
+            when enabled return number
+            finally (return 0)))))
+
+(cffi:defcstruct mouse-encoder-size
+  (size size-t)
+  (screen-width :uint32)
+  (screen-height :uint32)
+  (cell-width :uint32)
+  (cell-height :uint32)
+  (padding-top :uint32)
+  (padding-bottom :uint32)
+  (padding-right :uint32)
+  (padding-left :uint32))
+
+(cffi:defcstruct mouse-position
+  (x :float)
+  (y :float))
+
+(cffi:defcfun ("ghostty_mouse_encoder_new" %mouse-encoder-new) result
+  (allocator :pointer)
+  (encoder :pointer))
+
+(cffi:defcfun ("ghostty_mouse_encoder_free" mouse-encoder-free) :void
+  (encoder :pointer))
+
+(cffi:defcfun ("ghostty_mouse_encoder_set_from_terminal" %mouse-encoder-set-from-terminal) result
+  (encoder :pointer)
+  (terminal :pointer))
+
+(cffi:defcfun ("ghostty_mouse_encoder_set" %mouse-encoder-set) result
+  (encoder :pointer)
+  (option mouse-encoder-option)
+  (value :pointer))
+
+(cffi:defcfun ("ghostty_mouse_encoder_encode" %encode-mouse) result
+  (encoder :pointer)
+  (event :pointer)
+  (buffer :pointer)
+  (length size-t)
+  (written :pointer))
+
+(cffi:defcfun ("ghostty_mouse_event_new" %mouse-event-new) result
+  (allocator :pointer)
+  (event :pointer))
+
+(cffi:defcfun ("ghostty_mouse_event_free" mouse-event-free) :void
+  (event :pointer))
+
+(cffi:defcfun ("ghostty_mouse_event_set_action" %mouse-event-set-action) result
+  (event :pointer)
+  (action mouse-action))
+
+(cffi:defcfun ("ghostty_mouse_event_set_button" %mouse-event-set-button) result
+  (event :pointer)
+  (button mouse-button))
+
+(cffi:defcfun ("ghostty_mouse_event_clear_button" %mouse-event-clear-button) result
+  (event :pointer))
+
+(cffi:defcfun ("ghostty_mouse_event_set_mods" %mouse-event-set-mods) result
+  (event :pointer)
+  (mods :uint16))
+
+(cffi:defcfun ("ghostty_mouse_event_set_position" %mouse-event-set-position) :int
+  (event :pointer)
+  (position (:struct mouse-position)))
+
+(defun mouse-encoder-new ()
+  "Return a mouse encoder with reporting disabled."
+  (cffi:with-foreign-object (encoder :pointer)
+    (check (%mouse-encoder-new (cffi:null-pointer) encoder))
+    (cffi:mem-ref encoder :pointer)))
+
+(defun mouse-encoder-set-from-terminal (encoder terminal)
+  "Copy TERMINAL's current mouse tracking mode and output format into ENCODER."
+  (check (%mouse-encoder-set-from-terminal encoder terminal))
+  encoder)
+
+(defun mouse-encoder-set-size (encoder columns rows cell-width cell-height)
+  "Map positions to a COLUMNS by ROWS grid with cell dimensions in pixels.
+Positions are relative to the top left of the grid, excluding any padding."
+  (cffi:with-foreign-object (size '(:struct mouse-encoder-size))
+    (setf (cffi:mem-ref size '(:struct mouse-encoder-size))
+          (list 'size (cffi:foreign-type-size '(:struct mouse-encoder-size))
+                'screen-width (* columns cell-width)
+                'screen-height (* rows cell-height)
+                'cell-width cell-width 'cell-height cell-height
+                'padding-top 0 'padding-bottom 0 'padding-right 0 'padding-left 0))
+    (check (%mouse-encoder-set encoder :size size)))
+  encoder)
+
+(defun mouse-encoder-set-flag (encoder option enabled)
+  (cffi:with-foreign-object (value :bool)
+    (setf (cffi:mem-ref value :bool) enabled)
+    (check (%mouse-encoder-set encoder option value)))
+  encoder)
+
+(defun mouse-encoder-set-track-last-cell (encoder enabled)
+  "When ENABLED, suppress motion within the last reported cell.
+Pixel reporting still sends every motion."
+  (mouse-encoder-set-flag encoder :track-last-cell enabled))
+
+(defun mouse-encoder-set-any-button-pressed (encoder pressed)
+  "Tell ENCODER whether a button is held, for button-event tracking."
+  (mouse-encoder-set-flag encoder :any-button-pressed pressed))
+
+(defun mouse-event-new ()
+  "Return a reusable mouse event for `encode-mouse'."
+  (cffi:with-foreign-object (event :pointer)
+    (check (%mouse-event-new (cffi:null-pointer) event))
+    (cffi:mem-ref event :pointer)))
+
+(defun mouse-event-set-action (event action)
+  "Set ACTION to `:press', `:release', or `:motion'."
+  (check (%mouse-event-set-action event action))
+  action)
+
+(defun mouse-event-set-button (event button)
+  "Set EVENT's BUTTON, or pass NIL for motion with no button held."
+  (check (if button
+             (%mouse-event-set-button event button)
+             (%mouse-event-clear-button event)))
+  button)
+
+(defun mouse-event-set-mods (event mods)
+  "Set EVENT's modifier bitmask to MODS, a combination of `+mod-*' constants."
+  (check (%mouse-event-set-mods event mods))
+  mods)
+
+(defun mouse-event-set-position (event x y)
+  "Set EVENT's position in pixels relative to the grid."
+  (check (cffi:foreign-enum-keyword
+          'result
+          (%mouse-event-set-position event (list 'x (float x 1.0f0) 'y (float y 1.0f0)))))
+  (values x y))
+
+(defun encode-mouse (encoder event)
+  "Return the bytes EVENT produces under ENCODER.
+An empty vector means the mouse event produces no sequence."
+  ;; Ghostty's vectorized grid conversion divides 0 by 0 in unused lanes.
+  #+sbcl (sb-int:with-float-traps-masked (:invalid)
+           (encode-event #'%encode-mouse encoder event))
+  #-sbcl (encode-event #'%encode-mouse encoder event))
 
 (cffi:defcfun ("ghostty_paste_is_safe" %paste-safe-p) :bool
   (data :pointer)

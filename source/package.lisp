@@ -10,6 +10,8 @@
            #:result
            #:key
            #:key-action
+           #:mouse-action
+           #:mouse-button
            #:render-state-dirty
            #:color
            #:style
@@ -77,5 +79,19 @@
            #:key-event-set-codepoint
            #:key-event-set-text
            #:encode-key
+           #:mouse-tracking-mode
+           #:mouse-encoder-new
+           #:mouse-encoder-free
+           #:mouse-encoder-set-from-terminal
+           #:mouse-encoder-set-size
+           #:mouse-encoder-set-track-last-cell
+           #:mouse-encoder-set-any-button-pressed
+           #:mouse-event-new
+           #:mouse-event-free
+           #:mouse-event-set-action
+           #:mouse-event-set-button
+           #:mouse-event-set-mods
+           #:mouse-event-set-position
+           #:encode-mouse
            #:paste-safe-p
            #:paste-encode))
