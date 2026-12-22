@@ -39,6 +39,7 @@
            #:terminal-set-userdata
            #:terminal-set-write-pty
            #:terminal-set-title-callback
+           #:terminal-set-color
            #:terminal-scrollbar
            #:scroll-viewport
            #:scroll-to-row
@@ -60,11 +61,13 @@
            #:row-next
            #:row-next-dirty
            #:row-viewport-y
+           #:row-wrapped-p
            #:row-cells-new
            #:row-cells-free
            #:row-cells-load
            #:cell-next
            #:cell-select
+           #:cell-width
            #:cell-text
            #:cell-foreground
            #:cell-background

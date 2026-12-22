@@ -176,6 +176,8 @@
   (:userdata 1)
   (:write-pty 2)
   (:title-changed 6)
+  (:foreground 12)
+  (:background 13)
   (:scrollback-max-bytes 28)
   (:scrollback-max-lines 29))
 
@@ -198,15 +200,29 @@
 
 (cffi:defcenum row-data
   (:dirty 1)
+  (:raw 2)
   (:cells 3)
   (:viewport-y 6))
 
+(cffi:defcenum raw-row-data
+  (:wrap 1))
+
 (cffi:defcenum cell-data
+  (:raw 1)
   (:style 2)
   (:background 5)
   (:foreground 6)
   (:styled 8)
   (:text 9))
+
+(cffi:defcenum raw-cell-data
+  (:wide 3))
+
+(cffi:defcenum cell-width
+  (:narrow 0)
+  (:wide 1)
+  (:spacer-tail 2)
+  (:spacer-head 3))
 
 (defconstant +terminal-data-scrollbar+ 9)
 (defconstant +terminal-data-title+ 12)
@@ -281,6 +297,18 @@ call. Pass NIL to drop replies such as a device-status report."
   "Install CALLBACK, called as void callback(terminal, userdata), when the title changes.
 Pass NIL to ignore title changes. `terminal-title' reads the new title."
   (terminal-set-pointer terminal :title-changed callback))
+
+(defun terminal-set-color (terminal target rgb)
+  "Set TERMINAL's default :FOREGROUND or :BACKGROUND color.
+RGB is a list of red, green, and blue bytes, or NIL to clear the default."
+  (check-type target (member :foreground :background))
+  (if rgb
+      (cffi:with-foreign-object (color '(:struct color))
+        (cffi:with-foreign-slots ((r g b) color (:struct color))
+          (setf (values r g b) (values-list rgb)))
+        (terminal-set-pointer terminal target color))
+      (terminal-set-pointer terminal target nil))
+  rgb)
 
 (cffi:defcstruct scrollbar
   (total :uint64)
@@ -478,6 +506,11 @@ The column and row are NIL when the cursor is outside the viewport."
   (data row-data)
   (out :pointer))
 
+(cffi:defcfun ("ghostty_row_get" %raw-row-get) result
+  (row :uint64)
+  (data raw-row-data)
+  (out :pointer))
+
 (defun row-iterator-new ()
   "Return a row iterator.
 `row-iterator-load' points it at a render state."
@@ -506,6 +539,13 @@ Return NIL when no dirty row remains. Row 0 is a row, not the end."
     (check (%row-get iterator :viewport-y y))
     (cffi:mem-ref y :int32)))
 
+(defun row-wrapped-p (iterator)
+  "Return T when ITERATOR's current row continues onto the next row."
+  (cffi:with-foreign-objects ((row :uint64) (wrapped :bool))
+    (check (%row-get iterator :raw row))
+    (check (%raw-row-get (cffi:mem-ref row :uint64) :wrap wrapped))
+    (cffi:mem-ref wrapped :bool)))
+
 (cffi:defcfun ("ghostty_render_state_row_cells_new" %row-cells-new) result
   (allocator :pointer)
   (cells :pointer))
@@ -523,6 +563,11 @@ Return NIL when no dirty row remains. Row 0 is a row, not the end."
 (cffi:defcfun ("ghostty_render_state_row_cells_get" %cell-get) result
   (cells :pointer)
   (data cell-data)
+  (out :pointer))
+
+(cffi:defcfun ("ghostty_cell_get" %raw-cell-get) result
+  (cell :uint64)
+  (data raw-cell-data)
   (out :pointer))
 
 (defun row-cells-new ()
@@ -544,6 +589,16 @@ CELLS is invalid after the next update of the render state."
   "Move CELLS to COLUMN, counting from 0."
   (check (%cell-select cells column))
   column)
+
+(defun cell-width (cells)
+  "Return the width class of the current cell.
+:NARROW occupies one column. :WIDE starts a two-column character, followed
+by :SPACER-TAIL. :SPACER-HEAD fills the last column when a wide character
+wraps to the next row."
+  (cffi:with-foreign-objects ((cell :uint64) (width 'cell-width))
+    (check (%cell-get cells :raw cell))
+    (check (%raw-cell-get (cffi:mem-ref cell :uint64) :wide width))
+    (cffi:mem-ref width 'cell-width)))
 
 (defun cell-text (cells)
   "Return the grapheme cluster in the current cell, or an empty string."

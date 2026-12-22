@@ -7,7 +7,7 @@ The bindings cover libghostty-vt 1.0. They turn program output into a screen, an
 - create a terminal, resize it, and write the bytes a program produced
 - install the callback that receives replies the terminal sends back to the pty
 - read the title the program set
-- update a render state and read dirty rows, cell text, colors, and style flags
+- set default colors and read dirty rows, soft wraps, cell widths, text, colors, and style flags
 - encode a key event with the terminal's current keyboard modes
 - query mouse tracking and encode presses, releases, and motion
 - decide whether pasted text is safe, and encode it
@@ -32,6 +32,8 @@ Install the libghostty-vt 1.0 shared library so the loader can find ~libghostty-
 #+end_src
 
 ~terminal-write~ takes a ~(vector (unsigned-byte 8))~. A ~:full~ or ~:partial~ dirty state means some rows changed. Walk those with ~row-iterator-load~ and ~row-next-dirty~, then read each cell with ~row-cells-load~, ~cell-next~, and ~cell-text~.
+
+~terminal-set-color~ sets the default ~:foreground~ or ~:background~ from an RGB list, or clears it with ~nil~. When copying text, join a row to the next one without a newline if ~row-wrapped-p~ is true. Read text from cells whose ~cell-width~ is ~:narrow~ or ~:wide~. Skip ~:spacer-tail~ (the second column of a wide character) and ~:spacer-head~ (padding before a wrapped wide character).
 
 Replies such as a device-status report are delivered to the function installed with ~terminal-set-write-pty~. The bytes are valid only for that call.
 
