@@ -208,6 +208,7 @@
   (:styled 8)
   (:text 9))
 
+(defconstant +terminal-data-scrollbar+ 9)
 (defconstant +terminal-data-title+ 12)
 (defconstant +terminal-data-mode+ 37)
 
@@ -281,6 +282,19 @@ call. Pass NIL to drop replies such as a device-status report."
 Pass NIL to ignore title changes. `terminal-title' reads the new title."
   (terminal-set-pointer terminal :title-changed callback))
 
+(cffi:defcstruct scrollbar
+  (total :uint64)
+  (offset :uint64)
+  (len :uint64))
+
+(defun terminal-scrollbar (terminal)
+  "Return the first visible row, total row count and visible row count of TERMINAL.
+Rows are numbered from zero at the top of the scrollback."
+  (cffi:with-foreign-object (bar '(:struct scrollbar))
+    (check (%terminal-get terminal +terminal-data-scrollbar+ bar))
+    (cffi:with-foreign-slots ((offset total len) bar (:struct scrollbar))
+      (values offset total len))))
+
 ;; ghostty_terminal_scroll_viewport takes this by value. The tag is an int,
 ;; four padding bytes follow, and the union is 16 bytes so the struct is 24.
 ;; DELTA is the union's first word, an intptr_t. REST keeps that union 16 bytes.
@@ -311,6 +325,11 @@ Pass NIL to ignore title changes. `terminal-title' reads the new title."
 (defun scroll-viewport (terminal delta)
   "Scroll TERMINAL by DELTA rows. Negative moves into the scrollback."
   (scroll-viewport-call terminal 2 delta))
+
+(defun scroll-to-row (terminal row)
+  "Set the first visible row of TERMINAL to ROW, clamped to the scrollable range."
+  (check-type row (integer 0 *))
+  (scroll-viewport-call terminal 3 row))
 
 (defun scroll-to-bottom (terminal)
   "Show the active area of TERMINAL."
