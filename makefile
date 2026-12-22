@@ -9,7 +9,10 @@ OCICL_RUNTIME ?= $(HOME)/.local/share/ocicl/ocicl-runtime.lisp
 
 makefile_dir := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
-.PHONY: check
+.PHONY: lib check
+
+lib:
+	sh "$(makefile_dir)libghostty.sh"
 
 check:
 	$(LISP) $(LISP_FLAGS) \

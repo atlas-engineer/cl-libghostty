@@ -12,7 +12,7 @@ The bindings cover libghostty-vt 1.0. They turn program output into a screen, an
 - query mouse tracking and encode presses, releases, and motion
 - decide whether pasted text is safe, and encode it
 
-Install the libghostty-vt 1.0 shared library so the loader can find ~libghostty-vt.so.1~. Building it requires Zig 0.17. See [[https://lib.ghostty.org/vt/installing.html][Installing]]. ~LIBGHOSTTY_VT~ may name the shared library when it is not on the default search path.
+Build the libghostty-vt 1.0 shared library with ~make lib~. That installs ~libghostty-vt.so.1~ next to this system. The build requires Zig 0.17 and runs outside this checkout. ~LIBGHOSTTY_VT~ may name the shared library when a package ships it somewhere else.
 
 * Load
 

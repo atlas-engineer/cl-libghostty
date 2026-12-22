@@ -1,3 +1,8 @@
 *.fasl
 *.FASL
 ocicl/
+build/
+libghostty-vt.so.1
+libghostty-vt.1.dylib
+.bundled-libghostty-vt.so.1
+.bundled-libghostty-vt.1.dylib

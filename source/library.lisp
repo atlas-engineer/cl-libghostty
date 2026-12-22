@@ -41,15 +41,28 @@ Return RESULT."
 (defvar *library* nil
   "The loaded libghostty-vt, or NIL before `load-library'.")
 
+(defun library-filename ()
+  "Shared-library file name for this operating system."
+  #+darwin "libghostty-vt.1.dylib"
+  #-darwin "libghostty-vt.so.1")
+
+(defun bundled-library-pathname ()
+  "Path of the library built next to the system definition."
+  (asdf:system-relative-pathname :cl-libghostty (library-filename)))
+
+(defun locate-library ()
+  "Return the shared library to load.
+LIBGHOSTTY_VT names the file when set. Otherwise the library built next to
+this system is used."
+  (let ((override (uiop:getenv "LIBGHOSTTY_VT")))
+    (if (and override (plusp (length override)))
+        override
+        (uiop:native-namestring (bundled-library-pathname)))))
+
 (defun load-library (&optional path)
   "Load libghostty-vt and return the foreign library.
-PATH, or the LIBGHOSTTY_VT environment variable, names the shared library.
-Without either, the system loader searches for libghostty-vt. A later call
-returns the library already loaded."
+PATH names the shared library when supplied. Otherwise `locate-library'
+chooses it. A later call returns the library already loaded."
   (unless *library*
-    (let ((path (or path (uiop:getenv "LIBGHOSTTY_VT"))))
-      (setf *library*
-            (if (and path (plusp (length path)))
-                (cffi:load-foreign-library path)
-                (cffi:use-foreign-library libghostty-vt)))))
+    (setf *library* (cffi:load-foreign-library (or path (locate-library)))))
   *library*)
