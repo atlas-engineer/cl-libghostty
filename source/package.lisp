@@ -55,6 +55,7 @@
            #:render-background
            #:render-foreground
            #:render-cursor
+           #:render-selection-text
            #:row-iterator-new
            #:row-iterator-free
            #:row-iterator-load

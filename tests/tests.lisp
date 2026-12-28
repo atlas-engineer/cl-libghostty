@@ -82,6 +82,37 @@
       (cl-libghostty:render-state-free state)
       (cl-libghostty:terminal-free terminal))))
 
+(defun test-render-selection ()
+  (let ((terminal (cl-libghostty:terminal-new 8 5))
+        (state (cl-libghostty:render-state-new)))
+    (unwind-protect
+         (flet ((expect (from to expected &key continues-p)
+                  (let ((text (cl-libghostty:render-selection-text
+                               state from to :continues-p continues-p)))
+                    (unless (equal expected text)
+                      (fail "selection ~d..~d was ~s, expected ~s." from to text expected)))))
+           (cl-libghostty:terminal-write
+            terminal
+            (concatenate '(vector (unsigned-byte 8))
+                         (octets (format nil "a~C[8mXYZ~C[0mb~C~%1234567"
+                                         #\Escape #\Escape #\Return))
+                         '(#xe7 #x95 #x8c #x78 #xcc #x81))) ; 界 and x with a combining accent.
+           (cl-libghostty:render-state-update state terminal)
+           (cl-libghostty:terminal-write terminal (octets (format nil "~C[Hoverwrite" #\Escape)))
+           (expect 0 7 "a   b")
+           (expect 1 3 "")
+           (expect 8 15 "1234567")
+           (expect 8 15 "1234567" :continues-p t)
+           (expect 17 17 "界")
+           (expect 8 18 "1234567界x́")
+           (expect 18 39 (format nil "x́~%~%"))
+           (expect 0 7 (format nil "a   b~%") :continues-p t)
+           (expect 0 40 nil)
+           (cl-libghostty:render-state-update state terminal)
+           (expect 0 7 "overwrit"))
+      (cl-libghostty:render-state-free state)
+      (cl-libghostty:terminal-free terminal))))
+
 (defun test-key ()
   (let ((encoder (cl-libghostty:key-encoder-new))
         (event (cl-libghostty:key-event-new)))
@@ -214,6 +245,7 @@ The suite returns without running them when the shared library is not installed.
       (return-from run nil)))
   (test-screen)
   (test-wrapped-character)
+  (test-render-selection)
   (test-key)
   (test-mouse)
   (test-paste)

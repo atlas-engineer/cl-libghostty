@@ -210,6 +210,7 @@
 (cffi:defcenum cell-data
   (:raw 1)
   (:style 2)
+  (:graphemes 4)
   (:background 5)
   (:foreground 6)
   (:styled 8)
@@ -653,6 +654,61 @@ bits at `+style-underline-shift+'."
   (cffi:with-foreign-object (style '(:struct style))
     (check (%cell-get cells :style style))
     (cffi:foreign-slot-value style '(:struct style) 'flags)))
+
+(defun selected-row-text (cells left right)
+  (cell-select cells left)
+  (when (and (plusp left) (eq :spacer-tail (cell-width cells)))
+    (decf left))
+  ;; Read ordinary cells without allocating and decoding a UTF-8 string per cell.
+  (cffi:with-foreign-objects ((point :uint32) (buffer '(:struct ghostty-buffer)))
+    (cffi:with-foreign-slots ((ptr cap len) buffer (:struct ghostty-buffer))
+      (setf ptr point cap 1)
+      (with-output-to-string (out)
+        (loop for x from left to right
+              do (cell-select cells x)
+              when (member (cell-width cells) '(:narrow :wide))
+                do (cond
+                     ((and (cell-styled-p cells)
+                           (logtest +style-invisible+ (cell-style-flags cells)))
+                      (write-char #\Space out))
+                     ((eq :out-of-space (check (%cell-get cells :graphemes buffer)))
+                      (write-string (cell-text cells) out))
+                     ((zerop len) (write-char #\Space out))
+                     (t (write-char (code-char (cffi:mem-ref point :uint32)) out))))))))
+
+(defun render-selection-text (state from to &key continues-p)
+  "Read inclusive cell indices FROM through TO from the viewport captured in STATE.
+Indices start at zero in the top left. Return NIL for an invalid range.
+Preserve hard line breaks, join soft wraps, and replace concealed text with spaces.
+Set CONTINUES-P when the selection extends into the next viewport."
+  ;; The plain terminal formatter reads live cells and includes concealed text.
+  (let ((columns (render-columns state)))
+    (unless (and (<= 0 from to) (< to (* columns (render-rows state))))
+      (return-from render-selection-text nil))
+    (let ((iterator (row-iterator-new))
+          (cells nil))
+      (unwind-protect
+           (progn
+             (setf cells (row-cells-new))
+             (row-iterator-load state iterator)
+             (with-output-to-string (out)
+               (loop with first-row = (floor from columns)
+                     with last-row = (floor to columns)
+                     while (row-next iterator)
+                     for y = (row-viewport-y iterator)
+                     while (<= y last-row)
+                     when (>= y first-row)
+                       do (row-cells-load iterator cells)
+                          (let* ((left (if (= y first-row) (mod from columns) 0))
+                                 (right (if (= y last-row) (mod to columns) (1- columns)))
+                                 (line (selected-row-text cells left right))
+                                 (more (or (< y last-row) continues-p))
+                                 (wrapped (and more (row-wrapped-p iterator))))
+                            (write-string (if wrapped line (string-right-trim " " line)) out)
+                            (when (and more (not wrapped))
+                              (terpri out))))))
+        (when cells (row-cells-free cells))
+        (row-iterator-free iterator)))))
 
 (cffi:defcfun ("ghostty_key_encoder_new" %key-encoder-new) result
   (allocator :pointer)
